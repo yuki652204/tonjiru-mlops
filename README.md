@@ -205,3 +205,26 @@ python training/train.py --data sales.csv --train-end 2026-03-01 --tracking-uri 
 kubectl create job -n tonjiru --from=cronjob/monitor monitor-manual-1
 kubectl logs -n tonjiru job/monitor-manual-1
 ```
+
+### トークンを更新する（期限切れの通知が来たとき）
+
+GitHub でトークンを作り直すと、**古いトークンはその時点で使えなくなる**。クラスタの Secret も必ず上書きする。
+
+```bash
+# 1. GitHub の Fine-grained tokens 画面で「Regenerate token」→ 表示された値をコピー
+
+# 2. Secret を上書き（create だけだと「既にある」で止まるので、apply で上書きする）
+read -s GITHUB_TOKEN
+kubectl create secret generic github-token -n tonjiru \
+  --from-literal=token="$GITHUB_TOKEN" \
+  --dry-run=client -o yaml | kubectl apply -f -
+unset GITHUB_TOKEN
+
+# 3. Secret の中のトークンで GitHub に問い合わせる（200 なら有効、401 なら使えない）
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "Authorization: Bearer $(kubectl get secret github-token -n tonjiru -o jsonpath='{.data.token}' | base64 -d)" \
+  https://api.github.com/repos/yuki652204/tonjiru-mlops
+```
+
+監視ジョブを手で動かしても、判定が「正常」だと PR を作らないので **トークンは使われない**。確認は curl で直接行う。
+CronJob は起動のたびに Secret を読むので、Pod の再起動は不要。
